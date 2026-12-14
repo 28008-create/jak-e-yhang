@@ -1,0 +1,125 @@
+/**
+ * Google Apps Script (Code.gs)
+ * รองรับการรับข้อมูลแบบ JSONP (ป้องกันปัญหา Cross-Origin / CORS)
+ * ตรวจสอบและสร้างชีต + ชื่อคอลัมน์ (Headers) อัตโนมัติสำหรับ Admin, Teachers และ Evaluations
+ */
+
+function doGet(e) {
+  const params = e.parameter || {};
+  const callback = params.callback || 'callback';
+  const sheetId = params.sheetId;
+  const sheetName = params.sheetName;
+  const rawData = params.data;
+
+  let result = {
+    status: 'error',
+    message: 'ข้อมูลไม่ครบถ้วน'
+  };
+
+  try {
+    if (!sheetId || !sheetName || !rawData) {
+      throw new Error('กรุณาระบุ sheetId, sheetName และ data ให้ครบถ้วน');
+    }
+
+    const dataObj = JSON.parse(rawData);
+    const ss = SpreadsheetApp.openById(sheetId);
+    let sheet = ss.getSheetByName(sheetName);
+
+    // กำหนดโครงสร้างหัวคอลัมน์มาตรฐานของแต่ละชีต
+    const schemaMap = {
+      'Admin': {
+        headers: ['วันเวลาที่บันทึก', 'ชื่อ-นามสกุล', 'Username', 'อีเมล', 'ระดับสิทธิ์', 'สถานะ'],
+        rowBuilder: (d) => [
+          Utilities.formatDate(new Date(), 'Asia/Bangkok', 'dd/MM/yyyy HH:mm:ss'),
+          d.fullname || '',
+          d.username || '',
+          d.email || '',
+          d.role || '',
+          d.status || 'Active'
+        ]
+      },
+      'Teachers': {
+        headers: ['วันเวลาที่บันทึก', 'รหัสครู', 'ชื่อ-นามสกุล', 'กลุ่มสาระการเรียนรู้', 'วิทยฐานะ', 'เบอร์โทรศัพท์'],
+        rowBuilder: (d) => [
+          Utilities.formatDate(new Date(), 'Asia/Bangkok', 'dd/MM/yyyy HH:mm:ss'),
+          d.code || '',
+          d.name || '',
+          d.department || '',
+          d.rank || '',
+          d.phone || ''
+        ]
+      },
+      'Evaluations': {
+        headers: [
+          'วันเวลาที่บันทึก',
+          'ชื่อครูผู้รับการประเมิน',
+          'ภาคเรียน/ปีการศึกษา',
+          'ด้านออกแบบการเรียนรู้ (25)',
+          'ด้านจัดกิจกรรมการสอน (25)',
+          'ด้านสื่อนวัตกรรม (25)',
+          'ด้านวัดและประเมินผล (25)',
+          'คะแนนรวม (100)',
+          'ระดับคุณภาพ',
+          'ข้อเสนอแนะ'
+        ],
+        rowBuilder: (d) => [
+          Utilities.formatDate(new Date(), 'Asia/Bangkok', 'dd/MM/yyyy HH:mm:ss'),
+          d.teacher || '',
+          d.semester || '',
+          Number(d.score1) || 0,
+          Number(d.score2) || 0,
+          Number(d.score3) || 0,
+          Number(d.score4) || 0,
+          Number(d.total) || 0,
+          d.level || '',
+          d.comment || ''
+        ]
+      }
+    };
+
+    const schema = schemaMap[sheetName];
+    if (!schema) {
+      throw new Error('ไม่พบโครงสร้างของชีต: ' + sheetName);
+    }
+
+    // 1. ตรวจสอบว่ามีชีตนี้หรือยัง ถ้ายังไม่มีให้สร้างชีตใหม่
+    if (!sheet) {
+      sheet = ss.insertSheet(sheetName);
+    }
+
+    // 2. ตรวจสอบว่าสร้างชื่อคอลัมน์ (Header Row) หรือยัง ถ้ายังไม่มีให้สร้างและจัดรูปแบบให้สวยงาม
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(schema.headers);
+      const headerRange = sheet.getRange(1, 1, 1, schema.headers.length);
+      headerRange.setFontWeight('bold');
+      headerRange.setBackground('#4f46e5');
+      headerRange.setFontColor('#ffffff');
+      headerRange.setHorizontalAlignment('center');
+      sheet.setFrozenRows(1);
+    }
+
+    // 3. บันทึกข้อมูลลงแถวถัดไป
+    const newRow = schema.rowBuilder(dataObj);
+    sheet.appendRow(newRow);
+
+    // ปรับความกว้างคอลัมน์อัตโนมัติให้อ่านง่าย
+    sheet.autoResizeColumns(1, schema.headers.length);
+
+    result = {
+      status: 'success',
+      message: 'บันทึกข้อมูลลงชีต "' + sheetName + '" เรียบร้อยแล้ว'
+    };
+
+  } catch (err) {
+    result = {
+      status: 'error',
+      message: err.toString()
+    };
+  }
+
+  // ส่งคืนผลลัพธ์ในรูปแบบ JSONP Callback
+  const jsonpOutput = `${callback}(${JSON.stringify(result)});`;
+  return ContentService
+    .createTextOutput(jsonpOutput)
+    .setMimeType(ContentService.MimeType.JAVASCRIPT);
+}
